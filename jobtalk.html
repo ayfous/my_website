@@ -4850,4 +4850,134 @@ Copyright (c) 2017-2022 The MathJax Consortium
 Copyright (c) 2018-2022 The MathJax Consortium
 
 Licensed under the Apache License, Version 2.0. The complete license is included in the bundled third-party notices. Copyright attribution is retained from the package source headers. The integration uses the unmodified upstream rendering modules and glyph data.
-</template></body></html>
+</template>
+<!-- Website visit tracking. Preserve when replacing the exported slideshow. -->
+<script id="jobtalk-visit-tracker">
+(function(){
+  const ENDPOINT = "https://script.google.com/macros/s/AKfycbxNnp-hYLyfw48rP2V_vQWLk_MQR0SKoIT79bEA1OZuPxtBK-1B577aEVU_kvqkuem6gw/exec";
+  const TOKEN    = "263gghv42893BIUHIBVGYVY29223hgVGHVGBJB";
+
+  let active = (document.visibilityState === "visible");
+  let visitId = null, startedAt = 0, baseMs = 0, timer = null;
+
+  const UA  = navigator.userAgent || "";
+  const SRC = "jobtalk";
+  const isMobile = /Mobi|Android|iPhone|iPad|iPod|Windows Phone|Phone|Tablet/i.test(UA);
+
+  const device = { mobile: isMobile, src: SRC };
+
+  // Each visit gets its own fresh location, including returns to an open tab.
+  let geo;
+
+  // Discard location data retained by earlier versions of the tracker.
+  try {
+    localStorage.removeItem('geo_v1');
+  } catch (_) {}
+
+  async function fetchJSON(url, timeoutMs=2500){
+    const ctl = new AbortController(); const to = setTimeout(()=>ctl.abort(), timeoutMs);
+    try {
+      const r = await fetch(url, { cache:"no-store", signal: ctl.signal });
+      clearTimeout(to);
+      if (!r.ok) throw new Error("HTTP "+r.status);
+      return await r.json();
+    } catch(e){
+      clearTimeout(to);
+      throw e;
+    }
+  }
+  async function tryIpapi(geo){
+    const j = await fetchJSON("https://ipapi.co/json/", 2500);
+    geo.city     = geo.city     || j.city || "";
+    geo.country  = geo.country  || j.country_name || j.country || "";
+    geo.postal   = geo.postal   || j.postal || "";
+    geo.timezone = geo.timezone || j.timezone || geo.timezone;
+  }
+  async function tryIpwho(geo){
+    const j = await fetchJSON("https://ipwho.is/", 2500);
+    geo.city     = geo.city     || j.city || "";
+    geo.country  = geo.country  || j.country || "";
+    geo.postal   = geo.postal   || j.postal || j.zip || "";
+    const tz = (j.timezone && (j.timezone.id || j.timezone.utc)) || "";
+    geo.timezone = geo.timezone || tz || geo.timezone;
+  }
+  async function refreshGeo(geo){
+    let tries=0; while ((!geo.city || !geo.country) && tries<6){
+      try { await tryIpapi(geo); } catch(_) {}
+      if (!geo.city || !geo.country) { try { await tryIpwho(geo); } catch(_) {} }
+      if (!geo.city && !geo.country) await new Promise(r=>setTimeout(r,2000));
+      tries++;
+    }
+  }
+
+  let ev = { clicks:0, keys:0, scroll_px:0, max_scroll_pct:0 };
+  addEventListener("click", ()=>{ if(active) ev.clicks++; }, {passive:true});
+  addEventListener("keydown", ()=>{ if(active) ev.keys++; }, {passive:true});
+  let lastY = window.scrollY;
+  addEventListener("scroll", ()=>{
+    if(!active) return;
+    const y=window.scrollY;
+    ev.scroll_px += Math.abs(y - lastY); lastY = y;
+    const H = Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);
+    const d = (innerHeight + y) / Math.max(1, H);
+    if (d > ev.max_scroll_pct) ev.max_scroll_pct = Math.min(1, d);
+  }, {passive:true});
+
+  function payload(now){
+    return {
+      token: TOKEN,
+      human: true,
+      visitId,
+      startedAt,
+      endedAt: now,
+      durationMs: baseMs + (active ? (now - startedAt) : 0),
+      // NO IP/ISP sent
+      country: geo.country, city: geo.city, postal: geo.postal, timezone: geo.timezone,
+      events: {
+        clicks: ev.clicks, keys: ev.keys,
+        scroll_px: Math.round(ev.scroll_px),
+        max_scroll_pct: Math.round(ev.max_scroll_pct * 100)
+      },
+      device
+    };
+  }
+  function sendTick(final){
+    const body = JSON.stringify(payload(Date.now()));
+    if (final && navigator.sendBeacon) {
+      navigator.sendBeacon(ENDPOINT, body);
+    } else {
+      fetch(ENDPOINT, { method:"POST", headers:{ "Content-Type":"text/plain" }, body, mode:"no-cors", keepalive: !!final }).catch(()=>{});
+    }
+  }
+
+  function startBeat(){ if (timer) clearInterval(timer); sendTick(false); timer=setInterval(()=>sendTick(false), 1000); }
+  function stopBeat(){ if (timer) { clearInterval(timer); timer=null; } }
+
+  function startVisit(){
+    geo = { country:"", city:"", postal:"", timezone:(Intl.DateTimeFormat().resolvedOptions().timeZone || "") };
+    refreshGeo(geo);
+    visitId = Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,8);
+    startedAt = Date.now();
+    baseMs = 0; active = true;
+    ev = { clicks:0, keys:0, scroll_px:0, max_scroll_pct:0 };
+    startBeat();
+  }
+  function endVisit(){
+    if(!active) return;
+    baseMs += Math.max(0, Date.now() - startedAt);
+    active = false;
+    stopBeat();
+    sendTick(true);
+  }
+
+  document.addEventListener("visibilitychange", ()=>{
+    if (document.visibilityState === "hidden") endVisit();
+    else if (document.visibilityState === "visible" && !active) startVisit();
+  });
+  addEventListener("pagehide", endVisit, {capture:true});
+  addEventListener("beforeunload", endVisit);
+
+  if (active) startVisit();
+})();
+</script>
+</body></html>
