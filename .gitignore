@@ -4,3 +4,4 @@ AGENTS.md
 .codex/
 node_modules/
 .DS_Store
+*.synctex.gz
